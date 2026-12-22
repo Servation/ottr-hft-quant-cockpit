@@ -159,7 +159,8 @@ closes, DST).
   [Make-up meetings](#make-up-meetings)).
 - **In between, the watcher:** after every meeting and every 30 minutes, Claude reviews
   what changed and may call a meeting (see [The desk watcher](#the-desk-watcher)).
-- **15:45 sweep:** cash above 5% of equity buys SGOV; a BUY short of cash sells SGOV first.
+- **15:45 sweep:** cash above 5% of equity buys SGOV; a BUY short of cash sells SGOV first
+  (at least the $100 minimum trade, however small the shortfall).
 - **The close:** the day's regulatory fees are charged (rounded up, as Alpaca does). Once
   the official close is final (16 minutes later on the free plan), an equity point is
   recorded with the SPY and 60/40 benchmarks and the after-tax estimate.
