@@ -155,11 +155,14 @@ class Desk:
 
     def funding(self, intent: Intent, verdict: Verdict, ctx: gate.GateContext) -> Optional[Intent]:
         """Sell enough of the cash ETF to cover the shortfall (plus a hair for the fill's
-        spread and rounding)."""
+        spread and rounding), and never less than the minimum trade: the gate refuses a
+        smaller sale, which would leave a BUY a few dollars short unfunded until it
+        expired. What the BUY doesn't use stays as cash for the next BUY or the sweep."""
         held = ctx.cash_etf_value
         if verdict.funding_usd <= 0 or held <= 0:
             return None
-        fraction = min(1.0, verdict.funding_usd * 1.005 / held)
+        need = max(verdict.funding_usd, self.cfg.trading.min_trade_usd)
+        fraction = min(1.0, need * 1.005 / held)
         return Intent(origin="sweep", asset=self.cfg.universe.cash_symbol, side="SELL", fraction=fraction,
                       idem_key=f"fund:{intent.idem_key}", reason=f"fund {intent.side} {intent.asset}",
                       ref=intent.idem_key, created_ts=ctx.now)

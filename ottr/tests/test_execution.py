@@ -25,8 +25,9 @@ from ottr.engine.jobs import close_of_day, sweep_intent, sweep_moment
 from ottr.ledger.book import Ledger
 from ottr.market.calendar import ET
 from ottr.market.types import Quote
+from ottr.risk.gate import target_weight
 from ottr.risk.monitor import RiskState
-from ottr.risk.types import Intent
+from ottr.risk.types import Intent, Verdict
 from ottr.universe import SUNSET, Member, core_members
 from tests.nyse import calendar_2026
 
@@ -368,6 +369,38 @@ async def test_a_buy_short_of_cash_sells_sgov_first(rig):
     sides = [(r[0], r[1]) for r in rig.store.conn.execute("SELECT origin, asset FROM fills ORDER BY id")]
     assert sides[-2:] == [("sweep", "SGOV"), ("council", "SPY")]
     assert rig.ledger.check() == []
+
+
+@pytest.mark.parametrize("short", [3.79, 47.27, 97.10, 99.99, 100.50, 400.0])
+async def test_a_buy_short_by_less_than_the_minimum_trade_is_still_funded(rig, short):
+    # 2026-11-03 to 12-22: eight live BUYs were short by $4 to $97. The SGOV sale was sized to
+    # the shortfall, so the gate refused it as below the minimum trade, and since a refusal is
+    # final for its key every retry was a duplicate until the decision expired.
+    want = target_weight(rig.cfg, "SPY", "equity_etf", 0.15, "TRENDING", 1.0) * 10000
+    reserve = rig.cfg.trading.cash_reserve_pct / 100 * 10000
+    swept = Intent(origin="sweep", asset="SGOV", side="BUY", usd=10000 - reserve - want + short,
+                   idem_key="sw", created_ts=OPEN)
+    assert (await rig.ex.process(swept)).approved
+    ctx = await rig.desk.context(buy())
+    assert rig.desk.evaluate(buy(), ctx).funding_usd == pytest.approx(short, abs=0.5)
+    v = await rig.ex.process(buy())
+    assert v.approved, v
+    assert v.notional == pytest.approx(want, abs=1.0)                     # the whole target, not a part of it
+    sold = float(rig.store.conn.execute("SELECT notional FROM fills WHERE idem_key='fund:b'").fetchone()[0])
+    least = rig.cfg.trading.min_trade_usd
+    assert max(short, least) - 0.5 <= sold <= max(short, least) * 1.01   # no more than the minimum needs
+    assert rig.ledger.check() == []
+
+
+async def test_funding_sells_all_of_a_cash_etf_worth_less_than_the_minimum(rig):
+    await rig.ex.process(Intent(origin="sweep", asset="SGOV", side="BUY", usd=150.0, idem_key="sw", created_ts=OPEN))
+    rig.market.px["SGOV"] = 50.0                                          # about $75 of it left
+    ctx = await rig.desk.context(buy())
+    short = Verdict(False, "SPY", "BUY", "needs_cash", funding_usd=20.0)
+    fund = rig.desk.funding(buy(), short, ctx)
+    assert fund.fraction == 1.0
+    assert (await rig.ex.process(fund)).approved                          # a full exit has no minimum
+    assert "SGOV" not in rig.ledger.positions()
 
 
 async def test_gross_exposure_ignores_the_cash_etf(rig):

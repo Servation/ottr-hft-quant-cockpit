@@ -215,7 +215,8 @@ exit) run before council orders, and the cash sweep goes last. For each Intent i
 1. claims the idempotency key, so a repeated or retried Intent can never fill twice;
 2. has the Desk gather a fresh context (session, sane quote, book, buying power, events);
 3. runs the gate, which returns an exact Verdict or a rejection with its reason. A BUY
-   short of cash while SGOV is held is funded by selling SGOV first;
+   short of cash while SGOV is held is funded by selling SGOV first (never less than
+   the minimum trade, which the gate would refuse);
 4. has the SimBroker fill it as Alpaca would fill a marketable limit order (BUY at the
    ask, SELL at the bid, rounded to the tick against us, fractional to 1e-9 only where
    the asset is fractionable), and commits the fill, its lots, the order status, the
