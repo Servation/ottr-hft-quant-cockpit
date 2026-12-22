@@ -245,9 +245,9 @@ debate = true              # round 2: where the analysts split on an asset, each
                            # analyst, only when they split)
 timeout_sec = 300
 claude_backend = "api"     # api: the Claude API with CLAUDE_API_KEY (per token) | cli: `claude -p` (subscription)
-claude_model = "claude-fable-5-2"  # a full model id (the CLI takes it too)
+claude_model = "claude-opus-5-6"  # a full model id (the CLI takes it too)
 claude_effort = "xhigh"    # Claude's own effort as analyst and chair; "" = reasoning_effort
-gemini_model = "gemini-3.8-flash-high"
+gemini_model = "gemini-helium-high"
 reasoning_effort = "high"  # GPT's effort, and Claude's when claude_effort is ""; agy reads Gemini's from the model name
 
 [watch]

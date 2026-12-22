@@ -22,7 +22,7 @@ import pytest
 from ottr.config import Council
 from ottr.council import models
 from ottr.council.models import (FALLBACK_BETA, MAX_PROMPT_CHARS, ClaudeAPI, ClaudeCLI, CodexCLI, GeminiCLI,
-                                 ModelError, agy_response, check_claude_api, codex_banner, make_adapter)
+                                 ModelError, agy_response, check_agy_model, check_claude_api, codex_banner, make_adapter)
 
 TEST_KEY = "test-key-never-shown"
 
@@ -114,7 +114,7 @@ async def test_live_agy_answers_a_prompt_longer_than_the_windows_command_line():
     filler = "\n".join(f"Line {i}: filler to ignore." for i in range(2000))  # ~50k chars
     prompt = filler + "\n\nIgnore the filler. Reply with exactly the word LONGOK."
     assert len(prompt) > 40_000
-    reply = await GeminiCLI(model="gemini-3.8-flash-low").complete(prompt, timeout=180)
+    reply = await GeminiCLI(model="gemini-helium-low").complete(prompt, timeout=180)
     assert "LONGOK" in reply
 
 
@@ -161,8 +161,8 @@ def sdk(handler):
         http_client=anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler)))
 
 
-def streamed(text, stop="end_turn", model="claude-fable-5-2"):
-    """A Messages API stream as Fable 5.2 sends it: a thinking block (its text omitted, the
+def streamed(text, stop="end_turn", model="claude-opus-5-6"):
+    """A Messages API stream as Opus 5.6 sends it: a thinking block (its text omitted, the
     default), then the reply text, then the stop reason and usage."""
     msg = {"id": "msg_test", "type": "message", "role": "assistant", "model": model, "content": [],
            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1234, "output_tokens": 1}}
@@ -194,12 +194,12 @@ async def test_claude_api_sends_the_prompt_with_the_model_effort_and_refusal_fal
         return streamed('{"assets": []}')
 
     prompt = "packet line\n" * 2000
-    reply = await ClaudeAPI(model="claude-fable-5-2", effort="high", client=sdk(handler)).complete(prompt)
+    reply = await ClaudeAPI(model="claude-opus-5-6", effort="high", client=sdk(handler)).complete(prompt)
     assert reply == '{"assets": []}'
     (req,) = seen
     body = json.loads(req.content)
     assert req.url.path == "/v1/messages" and FALLBACK_BETA in req.headers["anthropic-beta"]
-    assert body["model"] == "claude-fable-5-2" and body["stream"] is True
+    assert body["model"] == "claude-opus-5-6" and body["stream"] is True
     assert body["output_config"] == {"effort": "high"}       # always sent: the default differs by model
     assert body["fallbacks"] == "default" and "thinking" not in body
     assert body["messages"] == [{"role": "user", "content": prompt}]
@@ -246,17 +246,17 @@ async def test_claude_api_logs_tokens_and_says_when_the_fallback_answered(caplog
     out = await ClaudeAPI(client=sdk(lambda request: streamed("ok", model="claude-opus-4-8"))).complete("hi")
     assert out == "ok"
     assert "claude api claude-opus-4-8 (effort high): 1234 input, 567 output tokens" in caplog.text
-    assert "answered by the fallback; claude-fable-5-2 declined" in caplog.text
+    assert "answered by the fallback; claude-opus-5-6 declined" in caplog.text
 
 
 async def test_claude_api_identity_names_the_model_that_answered():
     """The meeting record (and so the scorecard) credits the model that wrote the answer:
     the refusal fallback's, when it stood in."""
-    c = ClaudeAPI(model="claude-fable-5-2", effort="xhigh",
-                  client=sdk(lambda request: streamed("ok", model="claude-fable-5-2")))
-    assert c.identity() == {"model": "claude-fable-5-2", "effort": "xhigh"}      # before any call
+    c = ClaudeAPI(model="claude-opus-5-6", effort="xhigh",
+                  client=sdk(lambda request: streamed("ok", model="claude-opus-5-6")))
+    assert c.identity() == {"model": "claude-opus-5-6", "effort": "xhigh"}      # before any call
     await c.complete("hi")
-    assert c.identity() == {"model": "claude-fable-5-2", "effort": "xhigh"}
+    assert c.identity() == {"model": "claude-opus-5-6", "effort": "xhigh"}
     c._client = sdk(lambda request: streamed("ok", model="claude-opus-4-8"))
     await c.complete("hi")
     assert c.identity() == {"model": "claude-opus-4-8", "effort": "xhigh"}
@@ -265,8 +265,8 @@ async def test_claude_api_identity_names_the_model_that_answered():
 def test_identity_reports_the_effort_each_council_adapter_runs_at():
     """`claude_effort` gives Claude its own effort as analyst and chair; GPT keeps the
     shared one, and the record must say which each really ran at."""
-    c = Council(claude_backend="api", claude_model="claude-fable-5-2", claude_effort="xhigh", reasoning_effort="high")
-    assert make_adapter("claude", c).identity() == {"model": "claude-fable-5-2", "effort": "xhigh"}
+    c = Council(claude_backend="api", claude_model="claude-opus-5-6", claude_effort="xhigh", reasoning_effort="high")
+    assert make_adapter("claude", c).identity() == {"model": "claude-opus-5-6", "effort": "xhigh"}
     assert make_adapter("gpt", c).identity() == {"model": None, "effort": "high"}    # named once codex answers
     assert make_adapter("claude", c, effort="low").identity()["effort"] == "low"     # the watcher's override
 
@@ -314,7 +314,7 @@ async def test_codex_identity_is_the_model_its_own_config_ran(monkeypatch):
 
 
 def test_cli_adapters_name_the_model_they_ask_for():
-    assert GeminiCLI(model="gemini-3.8-flash-high").identity() == {"model": "gemini-3.8-flash-high", "effort": None}
+    assert GeminiCLI(model="gemini-helium-high").identity() == {"model": "gemini-helium-high", "effort": None}
     assert ClaudeCLI(model="opus", effort="high").identity() == {"model": "opus", "effort": "high"}
 
 
@@ -349,8 +349,8 @@ async def test_claude_api_timeout_caps_the_whole_call():
 
 
 def test_make_adapter_follows_the_claude_backend():
-    api = make_adapter("claude", Council(claude_backend="api", claude_model="claude-fable-5-2", reasoning_effort="high"))
-    assert isinstance(api, ClaudeAPI) and (api.model, api.effort) == ("claude-fable-5-2", "high")
+    api = make_adapter("claude", Council(claude_backend="api", claude_model="claude-opus-5-6", reasoning_effort="high"))
+    assert isinstance(api, ClaudeAPI) and (api.model, api.effort) == ("claude-opus-5-6", "high")
     cli = make_adapter("claude", Council(claude_backend="cli", claude_model="opus"), effort="low")
     assert isinstance(cli, ClaudeCLI) and (cli.model, cli.effort) == ("opus", "low")
     assert isinstance(make_adapter("claude", Council()), ClaudeAPI)   # the default
@@ -371,15 +371,34 @@ async def test_check_claude_api_looks_the_model_up_without_spending_tokens(monke
 
     def ok(request):
         seen.append(request)
-        return httpx2.Response(200, json={"type": "model", "id": "claude-fable-5-2", "display_name": "Claude Fable 5.2",
+        return httpx2.Response(200, json={"type": "model", "id": "claude-opus-5-6", "display_name": "Claude Opus 5.6",
                                           "created_at": "2026-09-01T00:00:00Z"})
-    assert await check_claude_api("claude-fable-5-2", client=sdk(ok)) == (
-        True, "key accepted; claude-fable-5-2 (Claude Fable 5.2) is available")
-    assert [(r.method, r.url.path) for r in seen] == [("GET", "/v1/models/claude-fable-5-2")]
-    bad = await check_claude_api("claude-fable-5-2", client=sdk(lambda r: api_error(401, "authentication_error", "no")))
+    assert await check_claude_api("claude-opus-5-6", client=sdk(ok)) == (
+        True, "key accepted; claude-opus-5-6 (Claude Opus 5.6) is available")
+    assert [(r.method, r.url.path) for r in seen] == [("GET", "/v1/models/claude-opus-5-6")]
+    bad = await check_claude_api("claude-opus-5-6", client=sdk(lambda r: api_error(401, "authentication_error", "no")))
     assert bad[0] is False and "was rejected" in bad[1]
     monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
-    assert (await check_claude_api("claude-fable-5-2"))[1].startswith("CLAUDE_API_KEY is not set")
+    assert (await check_claude_api("claude-opus-5-6"))[1].startswith("CLAUDE_API_KEY is not set")
+
+
+async def test_check_agy_model_catches_a_model_google_retired(monkeypatch):
+    """2026-12-01: agy dropped gemini-3.8-flash-high and every meeting lost its Gemini
+    analyst for three weeks, while `ottr data --check` stayed green."""
+    listed = ("Fetching available models...\ngemini-helium-high\tGemini Helium (High)\n"
+              "gemini-4-hydrogen-high\tGemini Hydrogen (High)\n")
+    monkeypatch.setattr(models.shutil, "which", lambda name: "agy.exe")
+    run = FakeRun(out=listed)
+    monkeypatch.setattr(models, "_run", run)
+    assert await check_agy_model("gemini-helium-high") == (
+        True, "gemini-helium-high (Gemini Helium (High)) is available")
+    ok, note = await check_agy_model("gemini-3.8-flash-high")
+    assert not ok and "no longer offers gemini-3.8-flash-high" in note and "gemini-helium-high" in note
+    monkeypatch.setattr(models, "_run", FakeRun(rc=1, err="not signed in"))
+    ok, note = await check_agy_model("gemini-helium-high")
+    assert not ok and "no model list" in note
+    monkeypatch.setattr(models.shutil, "which", lambda name: None)
+    assert (await check_agy_model("gemini-helium-high"))[1].startswith("agy (Antigravity CLI) not found")
 
 
 @pytest.mark.live

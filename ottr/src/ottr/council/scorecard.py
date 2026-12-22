@@ -90,7 +90,7 @@ class Grade:
 
 
 def model_label(info: Optional[Mapping[str, Any]]) -> str:
-    """'claude-fable-5-2/xhigh' from a record's {model, effort}; NOT_RECORDED without one."""
+    """'claude-opus-5-6/xhigh' from a record's {model, effort}; NOT_RECORDED without one."""
     if not info or not info.get("model"):
         return NOT_RECORDED
     return f"{info['model']}/{info['effort']}" if info.get("effort") else str(info["model"])

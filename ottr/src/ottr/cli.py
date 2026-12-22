@@ -522,6 +522,15 @@ async def cmd_data(cfg, args) -> int:
         rep = Report()
         (rep.ok if ok else rep.fail)(note)
         code = max(code, rep.finish(print, "Claude API"))
+    if "gemini" in {*c.analysts, c.chair, c.chair_fallback, cfg.watch.model, cfg.chat.model}:
+        from ottr.council.models import check_agy_model
+        from ottr.market.datacheck import Report
+        print()
+        print("Checking that agy still offers the Gemini model (no quota spent)...", flush=True)
+        ok, note = await check_agy_model(c.gemini_model)
+        rep = Report()
+        (rep.ok if ok else rep.fail)(note)
+        code = max(code, rep.finish(print, "Gemini"))
     return code
 
 
@@ -689,7 +698,7 @@ async def cmd_archive(cfg, args) -> int:
 def watch_report(out: dict, cfg) -> str:
     """`ottr watch`: what the watcher would decide now."""
     model = cfg.watch.model
-    if model == "claude":   # a full id (claude-fable-5-2) names itself; a CLI alias (opus) doesn't
+    if model == "claude":   # a full id (claude-opus-5-6) names itself; a CLI alias (opus) doesn't
         cm = cfg.council.claude_model
         model = cm if cm.startswith("claude") else f"claude ({cm})"
     lines = [f"Watcher ({model}): call a meeting now? {'YES' if out['call_meeting'] else 'no'}",
