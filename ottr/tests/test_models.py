@@ -206,6 +206,26 @@ async def test_claude_api_sends_the_prompt_with_the_model_effort_and_refusal_fal
     assert body["max_tokens"] == models.API_MAX_TOKENS
 
 
+async def test_claude_api_enforces_a_schema_beside_the_effort():
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return streamed('{"assets": {}}')
+
+    schema = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+    assert await ClaudeAPI(effort="xhigh", client=sdk(handler)).complete("hi", schema=schema) == '{"assets": {}}'
+    assert seen[0]["output_config"] == {"effort": "xhigh", "format": {"type": "json_schema", "schema": schema}}
+
+
+@pytest.mark.parametrize("text", ['{"assets": {"SPY": {"stance": "BUY"', '{"assets": {}}', None])
+async def test_claude_api_never_returns_text_that_failed_the_schema(text):
+    """The API answers 200 with whatever it had: cut short, or whole-looking."""
+    with pytest.raises(models.SchemaNotMet, match="schema_enforcement_failed"):
+        await ClaudeAPI(client=sdk(lambda request: streamed(text, stop="schema_enforcement_failed"))).complete(
+            "hi", schema={"type": "object"})
+
+
 @pytest.mark.parametrize("response,needle", [
     (api_error(401, "authentication_error", "invalid x-api-key"),
      "the CLAUDE_API_KEY in ottr/.env was rejected (revoked, expired or mistyped): make a new key"),

@@ -29,8 +29,8 @@ from ottr.engine.progress import MeetingProgress
 from ottr.health import Alarm
 from ottr.market.types import MarketDataError
 from ottr.notify import LIMIT, Alerts, DiscordWebhook, format_event
-from tests.fakes import (OPEN, LiveRecorder, ScriptedModel, analyst_reply, buy_council, debate_reply, market_rig,
-                         no_corporate_actions)
+from tests.fakes import (OPEN, LiveRecorder, ScriptedModel, analyst_reply, analyst_report, buy_council, debate_reply,
+                         market_rig, no_corporate_actions)
 
 FAST = Limits(live_edit_sec=0.05)
 EM_DASH = chr(0x2014)
@@ -107,7 +107,7 @@ def test_progress_folds_events_into_one_state():
     assert p.phase == "market" and {a["status"] for a in p.to_dict(100.0)["analysts"]} == {"waiting"}
     p.apply("analysts_started", {"analysts": ["claude", "gpt", "gemini"]})
     p.apply("analyst_done", {"name": "gpt", "latency": 30.04,
-                             "report": analyst_reply(["SPY", "TLT"], {"TLT": ("BUY", 0.6)})})
+                             "report": analyst_report(["SPY", "TLT"], {"TLT": ("BUY", 0.6)})})
     p.apply("analyst_dropped", {"name": "gemini", "latency": 300.0, "error": "timed out after 300s: agy"})
     d = p.to_dict(now=130.0)
     by = {a["name"]: a for a in d["analysts"]}
@@ -135,7 +135,7 @@ def test_progress_folds_events_into_one_state():
 def test_abort_marks_who_was_still_working():
     p = MeetingProgress("m-1", ["claude", "gpt"], "claude")
     p.apply("analysts_started", {})
-    p.apply("analyst_done", {"name": "claude", "latency": 1.0, "report": analyst_reply(["SPY"])})
+    p.apply("analyst_done", {"name": "claude", "latency": 1.0, "report": analyst_report(["SPY"])})
     p.abort("cancelled, the engine is stopping")
     d = p.to_dict()
     assert p.final and d["phase"] == "aborted" and d["note"].startswith("cancelled")
@@ -158,13 +158,13 @@ def test_live_text_reads_like_a_meeting_and_fits_one_message(cfg):
     assert texts[0].startswith("**Council in session** (`m-1`, started <t:1000:R>)")
     assert "Reading the market and the book." in texts[0]
     p.apply("analysts_started", {})
-    rep = analyst_reply(u, {a: ("BUY", 0.9) for a in u})
+    rep = analyst_report(u, {a: ("BUY", 0.9) for a in u})
     rep["overall_view"] = f"Risk-on {EM_DASH} but careful. " * 40  # long, with the dash models love
     p.apply("analyst_done", {"name": "claude", "latency": 25.0, "report": rep})
     texts.append(format_event("meeting_live", p.to_dict(1025.0)))
     assert "- claude: done in 25s: BUY SPY 0.90, BUY TLT 0.90" in texts[-1]
     assert "- gpt: thinking" in texts[-1] and "- chair (claude): waits for the analysts" in texts[-1]
-    p.apply("analyst_done", {"name": "gpt", "latency": 30.0, "report": analyst_reply(u)})
+    p.apply("analyst_done", {"name": "gpt", "latency": 30.0, "report": analyst_report(u)})
     p.apply("analyst_dropped", {"name": "gemini", "latency": 300.0, "error": "agy: timed out after 300s"})
     p.apply("chair_started", {"reports": 2})
     texts.append(format_event("meeting_live", p.to_dict(1300.0)))
@@ -581,7 +581,7 @@ def test_round_two_shows_in_the_live_message_and_the_status_line():
     p = MeetingProgress("m-1", ["claude", "gpt", "gemini"], "claude", now=1000.0)
     p.apply("analysts_started", {})
     for n in ("claude", "gpt", "gemini"):
-        p.apply("analyst_done", {"name": n, "latency": 20.0, "report": analyst_reply(u)})
+        p.apply("analyst_done", {"name": n, "latency": 20.0, "report": analyst_report(u)})
     p.apply("debate_started", {"assets": ["SPY", "TLT"], "analysts": ["claude", "gemini", "gpt"]})
     p.apply("debate_done", {"name": "gpt", "latency": 12.0, "changes": [
         {"asset": "SPY", "from": "HOLD", "to": "BUY", "conviction": 0.55}]})

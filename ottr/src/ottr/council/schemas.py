@@ -7,6 +7,18 @@ Every field is type/range-checked (NaN and infinity rejected), and the chair's s
 no dollar or share field at all. Under model sizing a chair BUY also carries
 `weight_pct`, the % of equity the position should be, which the risk gate clamps to every
 cap; otherwise code sizes it from conviction.
+
+An analyst's stances are one object keyed by ticker, not a list: `analyst_schema` and
+`debate_schema` describe it as JSON Schema, which the Claude API enforces while the model
+writes, so a repeated, invented or missing ticker can't be expressed. In the old list form
+Claude sometimes lost its place, repeated a ticker or padded the list with one like
+"IWM_PLACEHOLDER_REMOVED", and the answer was rejected (six times from 2026-10-29 to
+12-15). The CLIs get the same shape from the prompt alone, and every answer goes through
+the validators whichever way it came.
+
+The chair has no JSON Schema on purpose: its trades are a list, a schema-constrained list
+may end after its first item (the API docs say so), and a lost trade would pass validation.
+No chair answer in that log was rejected.
 """
 
 from __future__ import annotations
@@ -45,24 +57,24 @@ def _stances(obj: Any, assets: List[str], extra) -> List[Dict[str, Any]]:
     if not isinstance(obj, dict):
         raise SchemaError("top level must be an object")
     rows = obj.get("assets")
-    if not isinstance(rows, list):
-        raise SchemaError("assets must be a list")
+    if not isinstance(rows, dict):
+        raise SchemaError("assets must be an object keyed by ticker")
     allowed = set(assets)
     seen: Dict[str, Dict[str, Any]] = {}
-    for i, r in enumerate(rows):
-        if not isinstance(r, dict):
-            raise SchemaError(f"assets[{i}] must be an object")
-        a = str(r.get("asset", "")).upper().strip()
+    for key, r in rows.items():
+        a = key.upper().strip()
         if a not in allowed:
-            raise SchemaError(f"assets[{i}]: unknown asset {a!r} (expected one of {', '.join(assets)})")
-        if a in seen:
-            raise SchemaError(f"assets[{i}]: duplicate {a}")
+            raise SchemaError(f"assets: unknown asset {a!r} (expected one of {', '.join(assets)})")
+        if a in seen:   # "SPY" and "spy": an exact repeat never gets here (extract_json refuses it)
+            raise SchemaError(f"assets: duplicate {a}")
+        if not isinstance(r, dict):
+            raise SchemaError(f"assets.{a} must be an object")
         s = str(r.get("stance", "")).upper().strip()
         if s not in STANCES:
-            raise SchemaError(f"assets[{i}]: stance must be one of {STANCES}")
+            raise SchemaError(f"assets.{a}: stance must be one of {STANCES}")
         seen[a] = {"asset": a, "stance": s,
-                   "conviction": _num01(r.get("conviction"), f"assets[{i}].conviction"),
-                   **extra(r, f"assets[{i}]")}
+                   "conviction": _num01(r.get("conviction"), f"assets.{a}.conviction"),
+                   **extra(r, f"assets.{a}")}
     missing = allowed - set(seen)
     if missing:
         raise SchemaError(f"missing stance for {sorted(missing)}")
@@ -85,6 +97,36 @@ def debate_validator(contested: List[str]):
         return {"assets": _stances(obj, contested, lambda r, at: {"reply": _text(r.get("reply"), f"{at}.reply", 500)})}
 
     return validate
+
+
+def _object(properties: Dict[str, Any]) -> Dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": list(properties),
+            "additionalProperties": False}
+
+
+def _stances_schema(assets: List[str]) -> Dict[str, Any]:
+    """`assets` as an object with exactly one entry per ticker, each pointing at the one
+    `call` definition in `_defs`: the API bills the schema as input, and spelling the entry
+    out per ticker more than doubled a prompt."""
+    return _object({a: {"$ref": "#/$defs/call"} for a in assets})
+
+
+def _defs(*texts: str) -> Dict[str, Any]:
+    """One asset's call. The API can't enforce number ranges or text lengths, so those stay
+    with the validators."""
+    return {"call": _object({"stance": {"type": "string", "enum": list(STANCES)},
+                             "conviction": {"type": "number"}, **{t: {"type": "string"} for t in texts}})}
+
+
+def analyst_schema(universe: List[str]) -> Dict[str, Any]:
+    """The JSON Schema of an answer `analyst_validator(universe)` accepts."""
+    return {**_object({"overall_view": {"type": "string"}, "assets": _stances_schema(universe)}),
+            "$defs": _defs("thesis", "key_risk")}
+
+
+def debate_schema(contested: List[str]) -> Dict[str, Any]:
+    """The JSON Schema of an answer `debate_validator(contested)` accepts."""
+    return {**_object({"assets": _stances_schema(contested)}), "$defs": _defs("reply")}
 
 
 def _pct(v: Any, where: str) -> float:
@@ -150,21 +192,31 @@ def chair_validator(universe: List[str], max_trades: int, sized: bool = False):
     return validate
 
 
-ANALYST_SHAPE = """{
+def _keyed(assets: List[str]) -> str:
+    return f'\n"assets" has exactly one entry per ticker, in this order: {", ".join(assets)}.'
+
+
+def analyst_shape(universe: List[str]) -> str:
+    """The answer's shape as the prompt shows it. The example entry is a ticker that really
+    is being asked about, so the prompt never contradicts the schema."""
+    return """{
   "overall_view": "2-3 sentences on the market right now",
-  "assets": [
-    {"asset": "SPY", "stance": "BUY|SELL|HOLD", "conviction": 0.0-1.0,
+  "assets": {
+    "%s": {"stance": "BUY|SELL|HOLD", "conviction": 0.0-1.0,
      "thesis": "one or two sentences citing the numbers given",
      "key_risk": "the single biggest way this call is wrong"}
-  ]
-}"""
+  }
+}""" % universe[0] + _keyed(universe)
 
-DEBATE_SHAPE = """{
-  "assets": [
-    {"asset": "SPY", "stance": "BUY|SELL|HOLD", "conviction": 0.0-1.0,
+
+def debate_shape(contested: List[str]) -> str:
+    return """{
+  "assets": {
+    "%s": {"stance": "BUY|SELL|HOLD", "conviction": 0.0-1.0,
      "reply": "the strongest point against your round-1 view, and why it does or doesn't move you"}
-  ]
-}"""
+  }
+}""" % contested[0] + _keyed(contested)
+
 
 CHAIR_SHAPE = """{
   "summary": "2-4 sentences: what the council concluded and why",
