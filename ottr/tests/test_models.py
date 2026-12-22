@@ -383,8 +383,8 @@ async def test_check_claude_api_looks_the_model_up_without_spending_tokens(monke
 
 
 async def test_check_agy_model_catches_a_model_google_retired(monkeypatch):
-    """2026-12-14: agy dropped gemini-3.8-flash-high and every meeting lost its Gemini
-    analyst for a week, while `ottr data --check` stayed green."""
+    """2026-12-01: agy dropped gemini-3.8-flash-high and every meeting lost its Gemini
+    analyst for three weeks, while `ottr data --check` stayed green."""
     listed = ("Fetching available models...\ngemini-helium-high\tGemini Helium (High)\n"
               "gemini-4-hydrogen-high\tGemini Hydrogen (High)\n")
     monkeypatch.setattr(models.shutil, "which", lambda name: "agy.exe")

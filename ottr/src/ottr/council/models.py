@@ -365,7 +365,7 @@ class GeminiCLI(ModelAdapter):
 async def check_agy_model(model: str) -> Tuple[bool, str]:
     """Whether agy still offers `model`: its own model list, which spends no quota. For
     `ottr data --check`. Why: Google retires model names, and a retired one fails only when
-    a meeting calls it (gemini-3.8-flash-high dropped out of every meeting from 2026-12-14)."""
+    a meeting calls it (gemini-3.8-flash-high dropped out of every meeting from 2026-12-01)."""
     exe = GeminiCLI(model).locate()
     if not exe:
         return False, "agy (Antigravity CLI) not found on PATH"
