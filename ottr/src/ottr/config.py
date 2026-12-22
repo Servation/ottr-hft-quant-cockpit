@@ -55,9 +55,9 @@ class Council:
     debate: bool = True                    # round 2 on the assets the analysts split on (council/council.py)
     timeout_sec: float = 300.0
     claude_backend: str = "api"            # api (CLAUDE_API_KEY, per token) | cli (`claude -p`, subscription)
-    claude_model: str = "claude-fable-5-2"  # a full model id: the API takes no aliases such as "opus"
+    claude_model: str = "claude-opus-5-6"  # a full model id: the API takes no aliases such as "opus"
     claude_effort: str = ""                # Claude's own effort as analyst and chair; "" = reasoning_effort
-    gemini_model: str = "gemini-3.8-flash-high"
+    gemini_model: str = "gemini-helium-high"
     reasoning_effort: str = "high"
 
     def effort_for(self, model: str) -> str:
@@ -288,7 +288,7 @@ def _validate_shared(cfg) -> None:
         raise ConfigError(f"council.claude_backend must be api or cli, got {c.claude_backend!r}")
     if c.claude_backend == "api" and not c.claude_model.startswith("claude-"):
         # Caught here, not as a 404 at the first meeting.
-        raise ConfigError(f"council.claude_model must be a full model id such as claude-fable-5-2 for the "
+        raise ConfigError(f"council.claude_model must be a full model id such as claude-opus-5-6 for the "
                           f"API (aliases like \"opus\" only work with the CLI), got {c.claude_model!r}")
     # Caught here, not as a failed call at every meeting. Gemini isn't checked: agy takes its
     # effort from the model name.

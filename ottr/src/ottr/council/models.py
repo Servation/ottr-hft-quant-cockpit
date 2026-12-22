@@ -201,13 +201,13 @@ def api_message(e: Exception) -> str:
 
 
 class ClaudeAPI(ModelAdapter):
-    """Claude through the Messages API, streamed. Thinking is always on for Fable 5.2 (and
-    Opus 5.5); `effort` sets how hard it thinks. It is always sent, because the default
-    differs by model (high on Fable 5.2, medium on Opus 5.5)."""
+    """Claude through the Messages API, streamed. Thinking is always on for Opus 5.6 (and
+    Fable 5.2); `effort` sets how hard it thinks. It is always sent, because the default
+    differs by model (medium on Opus 5.6, high on Fable 5.2)."""
 
     name = "claude"
 
-    def __init__(self, model: str = "claude-fable-5-2", effort: str = "high",
+    def __init__(self, model: str = "claude-opus-5-6", effort: str = "high",
                  client: Optional[Callable[[], Any]] = None) -> None:
         # `client` builds the AsyncAnthropic for one call; tests hand in one on a mock
         # transport. A fresh client per call: calls are minutes apart and each `async with`
@@ -334,7 +334,7 @@ def codex_banner(err: str) -> Dict[str, str]:
 class GeminiCLI(ModelAdapter):
     name = "gemini"
 
-    def __init__(self, model: str = "gemini-3.8-flash-high", effort: Optional[str] = None) -> None:
+    def __init__(self, model: str = "gemini-helium-high", effort: Optional[str] = None) -> None:
         # None keeps the effort the model name implies (the council's setting); a value
         # adds agy's --effort flag.
         self.model, self.effort = model, effort
@@ -360,6 +360,26 @@ class GeminiCLI(ModelAdapter):
         line = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
         rc, out, err = await _run(argv, line, timeout, tempfile.gettempdir())
         return _normalize(agy_response(rc, out, err))
+
+
+async def check_agy_model(model: str) -> Tuple[bool, str]:
+    """Whether agy still offers `model`: its own model list, which spends no quota. For
+    `ottr data --check`. Why: Google retires model names, and a retired one fails only when
+    a meeting calls it (gemini-3.8-flash-high dropped out of every meeting from 2026-12-14)."""
+    exe = GeminiCLI(model).locate()
+    if not exe:
+        return False, "agy (Antigravity CLI) not found on PATH"
+    try:
+        rc, out, err = await _run([exe, "models"], None, 60.0, tempfile.gettempdir())
+    except ModelError as e:
+        return False, str(e)
+    # One "<id><tab><display name>" line per model; notices have no tab.
+    names = dict(line.strip().split("\t", 1) for line in out.splitlines() if "\t" in line.strip())
+    if rc != 0 or not names:
+        return False, f"agy exit {rc}: no model list ({cli_message(out, err)})"
+    if model not in names:
+        return False, f"agy no longer offers {model} (set council.gemini_model to one of: {', '.join(names)})"
+    return True, f"{model} ({names[model]}) is available"
 
 
 def agy_response(rc: int, out: str, err: str) -> str:

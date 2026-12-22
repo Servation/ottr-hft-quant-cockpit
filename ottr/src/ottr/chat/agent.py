@@ -118,7 +118,7 @@ class Answer:
 
 def parse_answer(text: str) -> Tuple[str, Optional[Proposal]]:
     """The answer and the proposal, if any, from the model's JSON. Structured outputs make the
-    shape a guarantee on the API; a reply that still isn't that JSON (a fake, a future
+    shape a guarantee on the API (a turn that breaks it raises in `step`); a reply that still isn't that JSON (a fake, a future
     change) is shown as it is, and proposes nothing."""
     try:
         obj = json.loads(text)
@@ -197,6 +197,10 @@ class _ClaudeSession:
             raise ModelError(f"claude api: declined to answer (refusal{f': {why}' if why else ''})")
         if msg.stop_reason == "max_tokens":
             raise ModelError(f"claude api: the reply was cut off at {ASK_MAX_TOKENS} tokens")
+        if msg.stop_reason == "schema_enforcement_failed":
+            # Opus 5.6 ends a reply that never fits the schema this way, with a 200: its text is
+            # broken JSON and its tool calls may be half-written, so use neither.
+            raise ModelError("claude api: the reply did not fit the answer format; ask again")
         calls = [ToolCall(b.id, b.name, b.input) for b in msg.content if b.type == "tool_use"]
         text = "".join(b.text for b in msg.content if b.type == "text")
         return Step(content=msg.content, stop_reason=msg.stop_reason or "", calls=calls, text=text,
@@ -207,7 +211,7 @@ class _ClaudeSession:
 class ClaudeTools:
     """Claude for /ask's tool loop: one non-streamed Messages API call per turn (answers are
     short, so a stream buys nothing, and the server validates each tool input in full).
-    Thinking is always on for Fable 5.2 (and Opus 5.5); `effort` sets how hard (chat runs low)."""
+    Thinking is always on for Opus 5.6 (and Fable 5.2); `effort` sets how hard (chat runs low)."""
 
     name = "claude"
 

@@ -65,30 +65,32 @@ estimates.
 ### Model sign-in
 
 Claude (an analyst, the chair, the desk watcher and `/ask`) runs through the Claude API
-with `CLAUDE_API_KEY`, on the model `council.claude_model` names (`claude-fable-5-2`).
+with `CLAUDE_API_KEY`, on the model `council.claude_model` names (`claude-opus-5-6`).
 There's no CLI to sign in or out, and every call logs its token counts in `engine.log`.
 GPT and Gemini run through their CLIs, `codex` and `agy`, signed in under your Windows
-profile.
+profile. GPT runs whatever model `~/.codex/config.toml` names; Gemini runs
+`council.gemini_model`, which must be one `agy models` lists. Google retires names, so
+`ottr data --check` checks that it still is.
 
 Claude's effort is set per job, because each level costs time and tokens:
 - **The council** (analyst and chair) runs at `council.claude_effort` (`xhigh`). It is
   Claude's own setting: `council.reasoning_effort` is GPT's, so raising one doesn't slow
-  the other. Measured on 2026-11-11: the analyst took 71s and the chair 154s, against the
-  300s `council.timeout_sec`. If the log shows the chair timing out and GPT standing in,
+  the other. Measured on 2026-12-21 with Opus 5.6: the analyst took 31s and the chair 13s,
+  against the 300s `council.timeout_sec`. If the log shows the chair timing out and GPT standing in,
   lower `claude_effort` to `high` or raise the timeout.
 - **The watcher** runs at `watch.effort` (`high`): a review every 30 minutes is a triage
   call.
 - **`/ask`** runs at `chat.effort` (`low`), so replies stay quick.
 
-It bills per token to the key's Console account. A meeting costs about $1 and a watcher
-review about 8 cents, so at two meetings and about 15 reviews a trading day, expect
-roughly $60 to $80 a month.
+It bills per token to the key's Console account. On Opus 5.6 ($4 in, $20 out per million
+tokens) a meeting costs about 25 cents and a watcher review about 5, so at two meetings and
+about 15 reviews a trading day, expect roughly $25 to $35 a month.
 
 Set up the key:
 1. In the [Claude Console](https://console.anthropic.com), add credits under Billing, then
    create a key under API keys.
 2. Put it in `ottr/.env` as `CLAUDE_API_KEY=...`.
-3. Check it: `ottr data --check` ends with a Claude API line (a model lookup, no tokens).
+3. Check it: `ottr data --check` has a Claude API line (a model lookup, no tokens).
 4. Restart the engine: `ottr service stop`, then `ottr service start`.
 
 If the model declines a request on policy grounds, the API answers it with a fallback model
@@ -424,7 +426,7 @@ kept in the ledger. `[screen]` in config.toml holds every threshold.
 edge, and whether a model change helped. Every analyst stance and every trade the chair
 kept is graded by the asset's total return from the meeting day's adjusted close to the
 close 1 and 5 sessions later, and by that return minus SPY's. Rows are split by analyst,
-model and effort (`claude-fable-5-2/xhigh`), and stance: a model change shows as a new row
+model and effort (`claude-opus-5-6/xhigh`), and stance: a model change shows as a new row
 beside the old one. Meetings recorded before the record kept the model show as
 `not recorded`.
 
