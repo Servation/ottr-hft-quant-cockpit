@@ -1,13 +1,15 @@
 """
 Council tests: JSON extraction, schema rules, repair retry, anonymization, code-side rules,
-the fallback chair that stands in when the chair fails, and round 2 where the analysts split.
+the fallback chair that stands in when the chair fails, round 2 where the analysts split, and
+the keyed answers and JSON Schemas that keep a ticker from being repeated or invented.
 """
 
 import pytest
 
 from ottr.council.council import Council, compute_tally, enforce_rules
-from ottr.council.models import ModelError, ask_json, extract_json
-from ottr.council.schemas import SchemaError, analyst_validator, chair_validator, debate_validator
+from ottr.council.models import ModelError, SchemaNotMet, ask_json, extract_json
+from ottr.council.schemas import (SchemaError, analyst_schema, analyst_validator, chair_validator, debate_schema,
+                                  debate_validator)
 from tests.fakes import ScriptedModel, analyst_reply, debate_reply
 
 U = ["SPY", "TLT"]
@@ -25,13 +27,80 @@ def test_analyst_schema_requires_every_asset_once():
     v = analyst_validator(U)
     ok = analyst_reply(U)
     assert [a["asset"] for a in v(ok)["assets"]] == U
-    ok["assets"].pop()
-    with pytest.raises(SchemaError):
+    ok["assets"].popitem()
+    with pytest.raises(SchemaError, match="missing stance"):
         v(ok)
     with pytest.raises(SchemaError):
         v(analyst_reply(U, {"SPY": ("MOON", 0.5)}))
     with pytest.raises(SchemaError):
         v(analyst_reply(U, {"SPY": ("BUY", 1.5)}))
+
+
+def test_a_repeated_or_invented_ticker_is_never_accepted():
+    """The live log's rejected answers (2026-10-29 to 12-15): SPY twice, IWM2, and
+    IWM_PLACEHOLDER_REMOVED. json alone would keep the last of two SPYs without a word."""
+    call = '{"stance": "%s", "conviction": 0.5, "thesis": "t", "key_risk": "r"}'
+    twice = ('{"overall_view": "v", "assets": {"SPY": ' + call % "BUY" + ', "TLT": ' + call % "HOLD"
+             + ', "SPY": ' + call % "SELL" + "}}")
+    with pytest.raises(ValueError, match="duplicate key 'SPY'"):
+        extract_json(twice)
+    v = analyst_validator(U)
+    with pytest.raises(SchemaError, match="duplicate SPY"):
+        v(extract_json(twice.replace('"SPY"', '"spy"', 1)))
+    for extra in ("IWM2", "IWM_PLACEHOLDER_REMOVED"):
+        with pytest.raises(SchemaError, match=f"unknown asset '{extra}'"):
+            v(analyst_reply([*U, extra]))
+    rows = [{"asset": a, **r} for a, r in analyst_reply(U)["assets"].items()]
+    with pytest.raises(SchemaError, match="keyed by ticker"):     # the old list form
+        v({"overall_view": "v", "assets": rows})
+
+
+def _objects(node):
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            yield node
+        for child in node.values():
+            yield from _objects(child)
+
+
+def test_the_answer_schemas_name_every_ticker_once_and_allow_nothing_else():
+    for schema, texts in ((analyst_schema(U), ["thesis", "key_risk"]), (debate_schema(U), ["reply"])):
+        assets = schema["properties"]["assets"]
+        assert assets["properties"] == {a: {"$ref": "#/$defs/call"} for a in U}
+        call = schema["$defs"]["call"]
+        assert call["required"] == ["stance", "conviction", *texts]
+        assert call["properties"]["stance"]["enum"] == ["BUY", "SELL", "HOLD"]
+        found = list(_objects(schema))
+        assert len(found) == 3
+        for obj in found:       # the API's rule for every object, and what forbids an extra ticker
+            assert obj["required"] == list(obj["properties"]) and obj["additionalProperties"] is False
+
+
+async def test_an_answer_that_never_met_the_schema_is_asked_again_unchanged():
+    miss = SchemaNotMet("claude api: no answer matched the JSON schema")
+    m = ScriptedModel("claude", [miss, analyst_reply(U)])
+    assert (await ask_json(m, "p", analyst_validator(U), schema=analyst_schema(U)))["overall_view"] == "test view"
+    assert m.prompts == ["p", "p"] and m.schemas == [analyst_schema(U)] * 2   # nothing to correct
+    with pytest.raises(ModelError, match="claude: invalid output after retry: claude api: no answer matched"):
+        await ask_json(ScriptedModel("claude", [miss, miss]), "p", analyst_validator(U))
+    down = ScriptedModel("claude", [ModelError("claude api: HTTP 529: Overloaded"), analyst_reply(U)])
+    with pytest.raises(ModelError, match="Overloaded"):           # any other failure still isn't retried here
+        await ask_json(down, "p", analyst_validator(U))
+
+
+async def test_both_rounds_send_their_schema_and_a_prompt_that_agrees_with_it():
+    """The prompt must ask for what the schema enforces: the same tickers, and an example
+    entry that is one of them (round 2 is often about TLT alone, not SPY)."""
+    analysts = {n: ScriptedModel(n, [analyst_reply(U, {"TLT": (s, 0.6)}), debate_reply({"TLT": (s, 0.6)})])
+                for n, s in (("claude", "BUY"), ("gpt", "HOLD"))}
+    chair = ScriptedModel("chair", [{"summary": "s", "trades": []}])
+    await Council(analysts, chair, U, debate=True).run("ctx", held=set())
+    for m in analysts.values():
+        assert m.schemas == [analyst_schema(U), debate_schema(["TLT"])]
+        first, second = (p.split("Reply with ONLY")[1] for p in m.prompts)
+        assert '"SPY": {"stance"' in first and "in this order: SPY, TLT." in first
+        assert '"TLT": {"stance"' in second and "in this order: TLT." in second and "SPY" not in second
+    assert chair.schemas == [None]       # a constrained list may end early and lose a trade
 
 
 def test_chair_schema_has_no_sizing_and_bounds():
@@ -226,8 +295,8 @@ def test_round_two_must_answer_exactly_the_split_assets():
     v = debate_validator(["SPY"])
     assert v(debate_reply({"SPY": ("buy", 0.6)}))["assets"][0]["stance"] == "BUY"
     for bad, why in ((debate_reply({}), "missing stance"), (debate_reply({"SPY": ("BUY", 0.6), "TLT": ("BUY", 0.6)}), "unknown asset"),
-                     ({"assets": [{"asset": "SPY", "stance": "BUY", "conviction": 0.6}]}, "reply"),
-                     ({"assets": [{"asset": "SPY", "stance": "BUY", "conviction": 1.5, "reply": "x"}]}, "outside 0..1")):
+                     ({"assets": {"SPY": {"stance": "BUY", "conviction": 0.6}}}, "reply"),
+                     ({"assets": {"SPY": {"stance": "BUY", "conviction": 1.5, "reply": "x"}}}, "outside 0..1")):
         with pytest.raises(SchemaError, match=why):
             v(bad)
 

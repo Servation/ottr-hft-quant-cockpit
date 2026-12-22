@@ -34,6 +34,11 @@ class ModelError(RuntimeError):
     """The model call failed (missing CLI, timeout, non-zero exit, empty output)."""
 
 
+class SchemaNotMet(ModelError):
+    """The model ran but never produced an answer that fits the JSON Schema. There is
+    nothing to show it back, but the request is valid, so the same one can be sent again."""
+
+
 # Hard ceiling on one prompt, in characters (about 100k tokens). Real council prompts are
 # a few tens of thousands; anything near this means a runaway packet (a bug), so fail with
 # a clear error before spawning a CLI instead of getting its opaque error or a context the
@@ -65,7 +70,11 @@ class ModelAdapter:
         """Path of the CLI this adapter runs, or None if it isn't installed."""
         return None
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0,
+                       schema: Optional[Dict[str, Any]] = None) -> str:
+        """The model's reply to `prompt`. `schema` is the JSON Schema of the answer: the
+        Claude API enforces it as the model writes, and the CLIs ignore it (their prompts
+        spell out the shape). Callers validate the reply either way."""
         raise NotImplementedError
 
 
@@ -136,7 +145,8 @@ class ClaudeCLI(ModelAdapter):
     def locate(self) -> Optional[str]:
         return shutil.which("claude")
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0,
+                       schema: Optional[Dict[str, Any]] = None) -> str:
         exe = self.locate()
         if not exe:
             raise ModelError("claude CLI not found on PATH")
@@ -218,7 +228,8 @@ class ClaudeAPI(ModelAdapter):
     def locate(self) -> Optional[str]:
         return f"the Claude API ({API_KEY_ENV} set)" if os.environ.get(API_KEY_ENV) else None
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0,
+                       schema: Optional[Dict[str, Any]] = None) -> str:
         check_prompt(self.name, prompt)
         if self._client is None and not os.environ.get(API_KEY_ENV):
             # Checked here: without credentials the SDK raises a bare TypeError mid-request.
@@ -226,7 +237,7 @@ class ClaudeAPI(ModelAdapter):
         try:
             # The SDK retries connection errors, 429 and 5xx itself; the outer timeout caps
             # the whole call, retries included, like the CLIs' timeout does.
-            msg = await asyncio.wait_for(self._ask(prompt, timeout), timeout)
+            msg = await asyncio.wait_for(self._ask(prompt, timeout, schema), timeout)
         except asyncio.TimeoutError:
             raise ModelError(f"claude api: timed out after {timeout:.0f}s") from None
         except anthropic.AnthropicError as e:
@@ -241,17 +252,23 @@ class ClaudeAPI(ModelAdapter):
             raise ModelError(f"claude api: declined to answer (refusal{f': {why}' if why else ''})")
         if msg.stop_reason == "max_tokens":
             raise ModelError(f"claude api: the reply was cut off at {API_MAX_TOKENS} tokens")
+        if msg.stop_reason == "schema_enforcement_failed":
+            # Any text here is cut short or doesn't fit: never read a stance out of it.
+            raise SchemaNotMet("claude api: no answer matched the JSON schema (schema_enforcement_failed)")
         text = "".join(b.text for b in msg.content if b.type == "text")
         if not text.strip():
             raise ModelError(f"claude api: empty reply (stop reason {msg.stop_reason})")
         return _normalize(text)
 
-    async def _ask(self, prompt: str, timeout: float) -> Any:
+    async def _ask(self, prompt: str, timeout: float, schema: Optional[Dict[str, Any]]) -> Any:
+        output: Dict[str, Any] = {"effort": self.effort}
+        if schema is not None:
+            output["format"] = {"type": "json_schema", "schema": schema}
         async with (self._client or _sdk)() as client:
             async with client.beta.messages.stream(
                 model=self.model,
                 max_tokens=API_MAX_TOKENS,
-                output_config={"effort": self.effort},
+                output_config=output,
                 messages=[{"role": "user", "content": prompt}],
                 betas=[FALLBACK_BETA],
                 fallbacks="default",
@@ -288,7 +305,8 @@ class CodexCLI(ModelAdapter):
     def locate(self) -> Optional[str]:
         return self._find()
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0,
+                       schema: Optional[Dict[str, Any]] = None) -> str:
         exe = self._find()
         if not exe:
             raise ModelError("codex CLI not found (expected inside the Codex desktop app)")
@@ -342,7 +360,8 @@ class GeminiCLI(ModelAdapter):
     def locate(self) -> Optional[str]:
         return shutil.which("agy")
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0,
+                       schema: Optional[Dict[str, Any]] = None) -> str:
         exe = self.locate()
         if not exe:
             raise ModelError("agy (Antigravity CLI) not found on PATH")
@@ -422,11 +441,21 @@ def make_adapter(name: str, council: CouncilConfig, effort: Optional[str] = None
 
 
 def extract_json(text: str) -> Any:
-    """Pull the first JSON object out of model text (tolerates fences and chatter)."""
+    """Pull the first JSON object out of model text (tolerates fences and chatter). A key
+    given twice is an error: json would keep the last one, silently picking between two
+    stances on the same asset."""
     def _no_nan(token: str):
         raise ValueError(f"non-finite number {token} in model output")
 
-    dec = json.JSONDecoder(parse_constant=_no_nan)
+    def _unique(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"duplicate key {k!r} in model output")
+            out[k] = v
+        return out
+
+    dec = json.JSONDecoder(parse_constant=_no_nan, object_pairs_hook=_unique)
     idx = text.find("{")
     while idx != -1:
         try:
@@ -438,12 +467,18 @@ def extract_json(text: str) -> Any:
 
 
 async def ask_json(adapter: ModelAdapter, prompt: str, validate: Callable[[Any], Any],
-                   timeout: float = 240.0, retries: int = 1) -> Any:
-    """Call a model, parse + validate JSON; on a bad shape re-ask once with the error."""
+                   timeout: float = 240.0, retries: int = 1, schema: Optional[Dict[str, Any]] = None) -> Any:
+    """Call a model, parse + validate JSON; on a bad shape re-ask once with the error.
+    `schema` is the answer's JSON Schema, for an adapter that can enforce it."""
     attempt_prompt = prompt
     last: Exception = ModelError("no attempt")
     for _ in range(retries + 1):
-        raw = await adapter.complete(attempt_prompt, timeout=timeout)
+        try:
+            raw = await adapter.complete(attempt_prompt, timeout=timeout, schema=schema)
+        except SchemaNotMet as e:
+            last = e
+            logger.warning("%s gave no usable answer (%s); retrying", adapter.name, e)
+            continue
         try:
             return validate(extract_json(raw))
         except (ValueError, TypeError) as e:  # SchemaError subclasses ValueError

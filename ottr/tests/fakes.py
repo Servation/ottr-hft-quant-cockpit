@@ -25,6 +25,7 @@ from ottr.chat.agent import Step, ToolCall
 from ottr.clock import FakeClock
 from ottr.council.council import Council
 from ottr.council.models import ModelAdapter
+from ottr.council.schemas import analyst_validator
 from ottr.ledger.book import Ledger
 from ottr.market.alpaca import Alpaca
 from ottr.market.calendar import ET
@@ -118,11 +119,12 @@ class ScriptedModel(ModelAdapter):
     event is set (a model held mid-call, so a test can look at a meeting in progress)."""
 
     def __init__(self, name: str, replies, delay: float = 0.0, gate: Optional[asyncio.Event] = None) -> None:
-        self.name, self.replies, self.prompts = name, list(replies), []
+        self.name, self.replies, self.prompts, self.schemas = name, list(replies), [], []
         self.delay, self.gate = delay, gate
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0, schema: Optional[dict] = None) -> str:
         self.prompts.append(prompt)
+        self.schemas.append(schema)
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.gate is not None:
@@ -177,16 +179,21 @@ class ScriptedTools:
 
 def analyst_reply(universe, overrides: Optional[Dict[str, Tuple[str, float]]] = None) -> dict:
     overrides = overrides or {}
-    return {"overall_view": "test view", "assets": [
-        {"asset": a, "stance": overrides.get(a, ("HOLD", 0.5))[0],
-         "conviction": overrides.get(a, ("HOLD", 0.5))[1], "thesis": "t", "key_risk": "r"}
-        for a in universe]}
+    return {"overall_view": "test view", "assets": {
+        a: {"stance": overrides.get(a, ("HOLD", 0.5))[0],
+            "conviction": overrides.get(a, ("HOLD", 0.5))[1], "thesis": "t", "key_risk": "r"}
+        for a in universe}}
+
+
+def analyst_report(universe, overrides: Optional[Dict[str, Tuple[str, float]]] = None) -> dict:
+    """The report the council makes of `analyst_reply`: validated, its assets a list."""
+    return analyst_validator(list(universe))(analyst_reply(universe, overrides))
 
 
 def debate_reply(answers: Dict[str, Tuple[str, float]]) -> dict:
     """A round-2 answer: asset -> (stance, conviction), each with a reply."""
-    return {"assets": [{"asset": a, "stance": s, "conviction": c, "reply": f"on {a}: weighed it"}
-                       for a, (s, c) in answers.items()]}
+    return {"assets": {a: {"stance": s, "conviction": c, "reply": f"on {a}: weighed it"}
+                       for a, (s, c) in answers.items()}}
 
 
 def council_for(cfg, analyst_replies, chair_reply, universe=None, round2=None, model_sizing=False):
@@ -404,7 +411,7 @@ class RecordingModel(ModelAdapter):
         self.hold: Optional[asyncio.Event] = None
         self.entered = asyncio.Event()
 
-    async def complete(self, prompt: str, timeout: float = 240.0) -> str:
+    async def complete(self, prompt: str, timeout: float = 240.0, schema: Optional[dict] = None) -> str:
         self.prompts.append(prompt)
         if self.on_call:
             self.on_call()

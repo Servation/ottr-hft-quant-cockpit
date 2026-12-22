@@ -42,8 +42,9 @@ from collections import Counter
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from ottr.council.models import ModelAdapter, ModelError, ask_json
-from ottr.council.schemas import (ANALYST_SHAPE, CHAIR_SHAPE, CHAIR_SHAPE_SIZED, DEBATE_SHAPE,
-                                  analyst_validator, chair_validator, debate_validator)
+from ottr.council.schemas import (CHAIR_SHAPE, CHAIR_SHAPE_SIZED, analyst_schema, analyst_shape,
+                                  analyst_validator, chair_validator, debate_schema, debate_shape,
+                                  debate_validator)
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def analyst_prompt(context: str, lens: str, universe: List[str], model_sizing: b
         "state conviction honestly (0.3 weak, 0.6 solid, 0.9 rare and strong). The desk holds for days to "
         "weeks: judge the trend and the risk, not the next hour.\n\n"
         f"=== CONTEXT ===\n{context}\n=== END CONTEXT ===\n\n"
-        f"Reply with ONLY a JSON object of this shape (no prose, no code fences):\n{ANALYST_SHAPE}"
+        f"Reply with ONLY a JSON object of this shape (no prose, no code fences):\n{analyst_shape(universe)}"
     )
 
 
@@ -114,7 +115,7 @@ def debate_prompt(context: str, lens: str, me: str, contested_assets: List[str],
         "(0.3 weak, 0.6 solid, 0.9 rare and strong).\n\n"
         f"=== CONTEXT ===\n{context}\n=== END CONTEXT ===\n\n"
         "=== ROUND 1 ===\n" + "\n".join(lines) + "\n=== END ROUND 1 ===\n\n"
-        f"Reply with ONLY a JSON object of this shape (no prose, no code fences):\n{DEBATE_SHAPE}"
+        f"Reply with ONLY a JSON object of this shape (no prose, no code fences):\n{debate_shape(contested_assets)}"
     )
 
 
@@ -266,7 +267,8 @@ class Council:
         try:
             rep = await ask_json(adapter, analyst_prompt(context, LENSES.get(name, ""), universe,
                                                          self.model_sizing),
-                                 analyst_validator(universe), timeout=self.timeout)
+                                 analyst_validator(universe), timeout=self.timeout,
+                                 schema=analyst_schema(universe))
         except ModelError as e:
             logger.warning("analyst %s dropped: %s", name, e)
             _emit(observe, "analyst_dropped", name=name, error=str(e), latency=time.time() - t0)
@@ -280,7 +282,8 @@ class Council:
         """One analyst's round 2 -> (name, {asset: answer} or None, error or None, latency)."""
         t0 = time.time()
         try:
-            out = await ask_json(adapter, prompt, debate_validator(contested_assets), timeout=self.timeout)
+            out = await ask_json(adapter, prompt, debate_validator(contested_assets), timeout=self.timeout,
+                                 schema=debate_schema(contested_assets))
         except ModelError as e:
             logger.warning("analyst %s dropped out of round 2 (its round-1 stances stand): %s", name, e)
             _emit(observe, "debate_dropped", name=name, error=str(e), latency=time.time() - t0)

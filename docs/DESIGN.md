@@ -128,7 +128,12 @@ Each equity point records which basis it used.
    code sizes, so a sizing chair doesn't anchor on them).
 2. Claude, GPT and Gemini each return a stance for every asset (BUY / SELL / HOLD,
    conviction 0-1, thesis, key risk) through their lenses: risk and regime, quant and
-   technical, cross-asset risk appetite.
+   technical, cross-asset risk appetite. The answer is one object keyed by ticker, in both
+   rounds, and the Claude API enforces its JSON Schema as Claude writes, so a repeated,
+   invented or missing ticker can't be expressed; the CLIs get the same shape from the
+   prompt. Every answer is still validated in code, and one that fails is asked for once
+   more, never guessed at. The chair's trades stay a list checked by code alone: a
+   schema-constrained list may end early, and a lost trade would look valid.
 3. Round 2, where they split (`council.debate`): for each asset whose stances differ, every
    analyst reads the others' cases (anonymized, as the chair sees them) and gives a final
    stance with a reply to the strongest point against its own. Round 1 stays independent,
