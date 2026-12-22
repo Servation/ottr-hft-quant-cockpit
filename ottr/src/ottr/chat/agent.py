@@ -118,8 +118,8 @@ class Answer:
 
 def parse_answer(text: str) -> Tuple[str, Optional[Proposal]]:
     """The answer and the proposal, if any, from the model's JSON. Structured outputs make the
-    shape a guarantee on the API (a turn that breaks it raises in `step`); a reply that still isn't that JSON (a fake, a future
-    change) is shown as it is, and proposes nothing."""
+    shape a guarantee on the API (a turn that breaks it raises in `step`); a reply that still isn't
+    that JSON (a fake, a future change) is shown as it is, and proposes nothing."""
     try:
         obj = json.loads(text)
     except ValueError:

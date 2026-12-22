@@ -76,8 +76,8 @@ Claude's effort is set per job, because each level costs time and tokens:
 - **The council** (analyst and chair) runs at `council.claude_effort` (`xhigh`). It is
   Claude's own setting: `council.reasoning_effort` is GPT's, so raising one doesn't slow
   the other. Measured on 2026-12-21 with Opus 5.6: the analyst took 31s and the chair 13s,
-  against the 300s `council.timeout_sec`. If the log shows the chair timing out and GPT standing in,
-  lower `claude_effort` to `high` or raise the timeout.
+  against the 300s `council.timeout_sec`. If the log shows the chair timing out and GPT
+  standing in, lower `claude_effort` to `high` or raise the timeout.
 - **The watcher** runs at `watch.effort` (`high`): a review every 30 minutes is a triage
   call.
 - **`/ask`** runs at `chat.effort` (`low`), so replies stay quick.
